@@ -1,0 +1,13 @@
+SECPARS is the Smart Energy Consumption Prediction and Recommendation System.
+
+The project uses a React and Vite frontend, a Django REST backend, machine-learning prediction models, OCR for electricity bill scanning, and an AI chatbot.
+
+SECPARS predicts household energy consumption, compares houses, analyzes appliances, calculates LESCO-style bills, and provides energy-saving recommendations.
+
+The Django API runs locally on port 8000 and exposes health, authentication, bill, OCR, prediction, and recommendation endpoints.
+
+The React frontend runs locally with Vite and communicates with the Django API.
+
+The chatbot uses Retrieval-Augmented Generation. Project documents are retrieved and supplied as context to Gemini or OpenAI when an API key is configured.
+
+For a live LLM response, configure LLM_PROVIDER, GEMINI_API_KEY or OPENAI_API_KEY, and the matching model environment variable.

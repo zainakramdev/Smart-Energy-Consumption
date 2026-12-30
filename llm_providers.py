@@ -1,9 +1,7 @@
 import os
 from typing import Optional, Dict, Any
 import base64
-from io import BytesIO
 
-# Try to import google.generativeai, but allow missing dependency
 try:
     import google.generativeai as genai  # type: ignore
     GEMINI_AVAILABLE = True
@@ -11,8 +9,15 @@ except Exception:
     genai = None  # type: ignore
     GEMINI_AVAILABLE = False
 
-# Use a stable default model on cloud
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+try:
+    import openai  # type: ignore
+    OPENAI_AVAILABLE = True
+except Exception:
+    openai = None  # type: ignore
+    OPENAI_AVAILABLE = False
+
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "")
 
 def _get_api_key() -> str:
     api_key = os.getenv("GEMINI_API_KEY", "")
@@ -38,83 +43,26 @@ def _ensure_gemini() -> bool:
     except Exception:
         return False
 
-def _fallback_response(prompt: str) -> str:
-    pl = (prompt or "").lower()
-    
-    # Check if it's a greeting
-    if any(x in pl for x in ["hello", "hi", "hey", "good morning", "good afternoon", "good evening"]):
-        return "Hi there! 👋 I'm SECPARS, your Smart Energy Assistant. I can help you with energy consumption predictions, bill analysis, and cost-saving tips. What would you like to know about your energy usage?"
-    
-    # Check if it's about SECPARS project
-    if any(x in pl for x in ["secpars", "what is", "tell me about", "explain", "project"]):
-        return """**SECPARS - Smart Energy Consumption Prediction & Recommendation System**
-
-I'm an AI-powered energy management system designed for Pakistani households. Here's what I can do:
-
-🔋 **Energy Predictions**: 16 advanced ML models for consumption forecasting
-📷 **Bill Analysis**: OCR-powered bill scanning and data extraction  
-🤖 **Smart Recommendations**: Personalized energy-saving tips
-🏠 **House Comparison**: Benchmark your usage against similar households
-💰 **LESCO Integration**: Pakistan-specific billing and rate calculations
-
-**Key Features:**
-- LSTM, Random Forest, Gradient Boosting models
-- OpenCV + OCR for bill processing
-- Django backend, React frontend
-- ChromaDB for vector search
-
-What specific aspect of SECPARS would you like to know more about?"""
-    
-    # Check if it's energy-related
-    if any(x in pl for x in ["energy", "electricity", "consumption", "bill", "units", "kwh", "power", "saving", "efficiency"]):
-        return """**Energy Management Tips:**
-
-🔋 **Reduce Your Bill:**
-- Use energy-efficient appliances (5-star rating)
-- Turn off lights and electronics when not in use
-- Use LED bulbs instead of incandescent
-- Set AC temperature to 24-26°C
-
-⚡ **Peak Usage:**
-- Avoid heavy appliances during peak hours (6-10 PM)
-- Use washing machine, iron during off-peak hours
-- Consider time-of-use billing if available
-
-🏠 **Home Optimization:**
-- Insulate your home properly
-- Use ceiling fans with AC
-- Regular maintenance of appliances
-- Monitor usage with smart meters
-
-Would you like specific advice for your situation?"""
-    
-    # General fallback
-    return """Hi! I'm SECPARS, your Smart Energy Assistant. I specialize in energy management, consumption predictions, and cost-saving strategies for Pakistani households. 
-
-I can help you with:
-- Energy consumption analysis
-- Bill optimization tips
-- Appliance efficiency advice
-- LESCO billing information
-- Smart energy solutions
-
-What would you like to know about energy management?"""
+def _configuration_error() -> str:
+    return "LLM is not configured. Set GEMINI_API_KEY or OPENAI_API_KEY and select a model with GEMINI_MODEL or OPENAI_MODEL."
 
 def call_gemini_text(prompt: str, system: Optional[str] = None) -> str:
     if not _ensure_gemini():
-        return _fallback_response(prompt)
+        return _configuration_error()
     try:
-        model = genai.GenerativeModel(GEMINI_MODEL, system_instruction=system or "")  # type: ignore
+        model_name = GEMINI_MODEL or "gemini-3.5-flash-lite"
+        model = genai.GenerativeModel(model_name, system_instruction=system or "")  # type: ignore
         resp = model.generate_content(prompt)
-        return (getattr(resp, 'text', '') or '').strip() or _fallback_response(prompt)
-    except Exception:
-        return _fallback_response(prompt)
+        return (getattr(resp, 'text', '') or '').strip() or "The LLM returned an empty response."
+    except Exception as exc:
+        return f"Gemini request failed: {exc}"
 
 def call_gemini_multimodal(prompt: str, images: list = None, audios: list = None, system: Optional[str] = None) -> str:
     if not _ensure_gemini():
-        return _fallback_response(prompt)
+        return _configuration_error()
     try:
-        model = genai.GenerativeModel(GEMINI_MODEL, system_instruction=system or "")  # type: ignore
+        model_name = GEMINI_MODEL or "gemini-3.5-flash-lite"
+        model = genai.GenerativeModel(model_name, system_instruction=system or "")  # type: ignore
         parts = []
         if prompt:
             parts.append(prompt)
@@ -123,25 +71,37 @@ def call_gemini_multimodal(prompt: str, images: list = None, audios: list = None
         for au in audios or []:
             parts.append({"inline_data": au})
         resp = model.generate_content(parts)
-        return (getattr(resp, 'text', '') or '').strip() or _fallback_response(prompt)
-    except Exception:
-        return _fallback_response(prompt)
+        return (getattr(resp, 'text', '') or '').strip() or "The LLM returned an empty response."
+    except Exception as exc:
+        return f"Gemini request failed: {exc}"
 
 def answer_text(prompt: str, system: Optional[str] = None) -> str:
-    # Always try Gemini first, then fallback
-    if _ensure_gemini():
+    provider = os.getenv("LLM_PROVIDER", "auto").strip().lower()
+    default_system = "You are SECPARS, a helpful AI assistant for Smart Energy Consumption Prediction and Recommendation System."
+    system = system or default_system
+
+    if provider in ("gemini", "auto") and _ensure_gemini():
+        return call_gemini_text(prompt, system)
+
+    openai_key = os.getenv("OPENAI_API_KEY", "")
+    if provider in ("openai", "auto") and OPENAI_AVAILABLE and openai_key:
         try:
-            # Use system prompt if provided
-            if system:
-                return call_gemini_text(prompt, system)
-            else:
-                # Use default system prompt for better responses
-                default_system = "You are SECPARS, a helpful AI assistant for Smart Energy Consumption Prediction and Recommendation System. Be friendly, concise, and provide helpful answers. For energy-related questions, provide specific insights. For general questions, be helpful and informative."
-                return call_gemini_text(prompt, default_system)
-        except Exception:
-            return _fallback_response(prompt)
-    else:
-        return _fallback_response(prompt)
+            client = openai.OpenAI(api_key=openai_key)
+            model_name = OPENAI_MODEL or "gpt-4o-mini"
+            response = client.chat.completions.create(
+                model=model_name,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": prompt},
+                ],
+            )
+            return response.choices[0].message.content or "The LLM returned an empty response."
+        except Exception as exc:
+            return f"OpenAI request failed: {exc}"
+
+    if provider not in ("auto", "gemini", "openai"):
+        return f"Unsupported LLM_PROVIDER: {provider}. Use auto, gemini, or openai."
+    return _configuration_error()
 
 def answer_multimodal(prompt: str, image_bytes: Optional[bytes], image_mime: Optional[str], system: Optional[str] = None) -> str:
     if image_bytes is None:
@@ -154,7 +114,10 @@ def answer_audio(prompt: str, audio_bytes: Optional[bytes], audio_mime: Optional
     return call_gemini_multimodal(prompt, audios=[{"mime_type": audio_mime, "data": base64.b64encode(audio_bytes).decode("utf-8")}], system=system)
 
 def get_available_models() -> Dict[str, list]:
-    return {"gemini": [GEMINI_MODEL] if GEMINI_AVAILABLE else []}
+    return {
+        "gemini": [GEMINI_MODEL] if GEMINI_AVAILABLE and GEMINI_MODEL else [],
+        "openai": [OPENAI_MODEL] if OPENAI_AVAILABLE and OPENAI_MODEL else [],
+    }
 
 def test_connection() -> Dict[str, Any]:
     if not _ensure_gemini():

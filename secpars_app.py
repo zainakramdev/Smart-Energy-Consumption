@@ -382,8 +382,8 @@ if prompt := st.chat_input("Ask me anything about energy consumption, prediction
             if is_project_query and st.session_state["vs"] is not None:
                 # Search in project knowledge first
                 with st.spinner("🔍 Searching SECPARS knowledge base..."):
-                    res = retrieve_with_scores(st.session_state["vs"], user_q, k=5)
-                    rel = [(d,s) for d,s in res if s>=0.6]  # Medium relevance threshold
+                    res = retrieve_with_scores(user_q, st.session_state["vs"], k=5)
+                    rel = res[:5]
                     
                     if rel:
                         ctx = "\n\n".join([f"[{i+1}] {d[:800]}" for i,(d,_) in enumerate(rel)])

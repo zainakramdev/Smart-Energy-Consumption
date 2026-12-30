@@ -3,10 +3,14 @@ import tempfile
 from typing import List, Tuple, Optional
 from pathlib import Path
 import logging
+import re
+from collections import Counter
+from math import sqrt
 
 # Default directories
 PROJECT_DATA_DIR = os.getenv("PROJECT_DATA_DIR", "./secpars_app/project_data")
 CHROMA_DIR = os.getenv("CHROMA_DIR", "./secpars_app/chroma_db")
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 
 # Optional dependencies
 try:
@@ -24,12 +28,51 @@ except Exception:
     CHROMADB_AVAILABLE = False
 
 
+class LightweightVectorStore:
+    def __init__(self):
+        self.documents = []
+
+    def add_texts(self, texts):
+        for text in texts:
+            cleaned = text.strip()
+            if cleaned:
+                self.documents.append(cleaned)
+
+    def similarity_search_with_score(self, query, k=5):
+        if not self.documents:
+            return []
+        query_terms = set(re.findall(r"[a-z0-9]+", query.lower()))
+        scored = []
+        for document in self.documents:
+            document_terms = Counter(re.findall(r"[a-z0-9]+", document.lower()))
+            overlap = sum(1 for term in query_terms if term in document_terms)
+            score = overlap / max(1, sqrt(len(query_terms) * max(1, len(document_terms))))
+            scored.append((LightweightDocument(document), score))
+        scored.sort(key=lambda item: item[1], reverse=True)
+        return scored[:k]
+
+
+class LightweightDocument:
+    def __init__(self, page_content):
+        self.page_content = page_content
+
+
 def build_or_load_vectorstore(data_dir: str = PROJECT_DATA_DIR) -> Optional[object]:
     if not (LANGCHAIN_AVAILABLE and CHROMADB_AVAILABLE):
-        logging.warning("LangChain/Chroma not available; skipping vectorstore init")
-        return None
+        store = LightweightVectorStore()
+        directory = Path(data_dir)
+        if directory.exists():
+            texts = []
+            for file_path in directory.rglob("*"):
+                if file_path.is_file() and file_path.suffix.lower() in (".txt", ".md", ".csv"):
+                    try:
+                        texts.append(file_path.read_text(encoding="utf-8", errors="ignore"))
+                    except Exception:
+                        continue
+            store.add_texts(texts)
+        return store if store.documents else None
     try:
-        embeddings = HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+        embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL)
         vectorstore = Chroma(persist_directory=CHROMA_DIR, embedding_function=embeddings)
         return vectorstore
     except Exception as e:
@@ -39,7 +82,20 @@ def build_or_load_vectorstore(data_dir: str = PROJECT_DATA_DIR) -> Optional[obje
 
 def ingest_directory_into_store(directory_path: str, vectorstore: Optional[object] = None) -> bool:
     if not (LANGCHAIN_AVAILABLE and CHROMADB_AVAILABLE):
-        return False
+        store = vectorstore or build_or_load_vectorstore(directory_path)
+        if not isinstance(store, LightweightVectorStore):
+            return False
+        directory = Path(directory_path)
+        texts = []
+        if directory.exists():
+            for file_path in directory.rglob("*"):
+                if file_path.is_file() and file_path.suffix.lower() in (".txt", ".md", ".csv"):
+                    try:
+                        texts.append(file_path.read_text(encoding="utf-8", errors="ignore"))
+                    except Exception:
+                        continue
+        store.add_texts(texts)
+        return bool(texts)
     if vectorstore is None:
         vectorstore = build_or_load_vectorstore()
         if vectorstore is None:
@@ -68,6 +124,9 @@ def ingest_directory_into_store(directory_path: str, vectorstore: Optional[objec
 
 def add_uploaded_file(file_content: str, filename: str, vectorstore: Optional[object] = None) -> bool:
     if not (LANGCHAIN_AVAILABLE and CHROMADB_AVAILABLE):
+        if isinstance(vectorstore, LightweightVectorStore):
+            vectorstore.add_texts([file_content])
+            return bool(file_content.strip())
         return False
     if vectorstore is None:
         vectorstore = build_or_load_vectorstore()
@@ -85,6 +144,13 @@ def add_uploaded_file(file_content: str, filename: str, vectorstore: Optional[ob
 
 def retrieve_with_scores(query: str, vectorstore: Optional[object] = None, k: int = 5) -> List[Tuple[str, float]]:
     if not (LANGCHAIN_AVAILABLE and CHROMADB_AVAILABLE):
+        if isinstance(vectorstore, LightweightVectorStore):
+            try:
+                results = vectorstore.similarity_search_with_score(query, k=k)
+                return [(doc.page_content, score) for doc, score in results]
+            except Exception as exc:
+                logging.error(f"Retrieve failed: {exc}")
+                return []
         return []
     if vectorstore is None:
         vectorstore = build_or_load_vectorstore()

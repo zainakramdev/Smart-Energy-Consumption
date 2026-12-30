@@ -4,6 +4,11 @@ from typing import Optional
 from datetime import datetime
 import streamlit as st
 from dotenv import load_dotenv
+
+# Load environment before importing providers or RAG modules.
+load_dotenv(dotenv_path=os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env"))
+load_dotenv()
+
 from rag_utils import (
     PROJECT_DATA_DIR, CHROMA_DIR,
     build_or_load_vectorstore,
@@ -661,8 +666,8 @@ if user_q:
             
             if is_project_query:
                 with st.spinner("🔍 Searching in project data..."):
-                    res = retrieve_with_scores(st.session_state["vs"], user_q, k=5)
-                    rel = [(d,s) for d,s in res if s>=0.7]  # High relevance threshold
+                    res = retrieve_with_scores(user_q, st.session_state["vs"], k=5)
+                    rel = res[:5]
                     
                     if rel:
                         st.success(f"🎯 Project Knowledge Found (top {len(rel)} relevant chunks)")
